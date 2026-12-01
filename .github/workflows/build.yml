@@ -1,4 +1,4 @@
-name: Capacitor Android AAB Build
+name: Puf Blok Mobile Build
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ on:
       - main
 
 jobs:
-  build-aab:
+  build-android-aab:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -30,8 +30,41 @@ jobs:
       - name: Add Android platform
         run: npx cap add android
 
-      - name: Sync web assets
+      - name: Sync web assets and plugins
         run: npx cap sync android
+
+      - name: Configure Release Keystore (if secrets provided)
+        if: env.KEYSTORE_BASE64 != ''
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/build.gradle";
+            let gradle = fs.readFileSync(p, "utf8");
+            const signingBlock = `
+android {
+    signingConfigs {
+        release {
+            storeFile file("release.keystore")
+            storePassword "${process.env.KEYSTORE_PASSWORD}"
+            keyAlias "${process.env.KEY_ALIAS}"
+            keyPassword "${process.env.KEY_PASSWORD}"
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+        }
+    }
+}
+`;
+            fs.appendFileSync(p, signingBlock);
+          '
 
       - name: Build Android App Bundle (.aab)
         run: |
@@ -41,5 +74,30 @@ jobs:
       - name: Upload AAB artifact
         uses: actions/upload-artifact@v4
         with:
-          name: puf-blok-aab
+          name: puf-blok-android-aab
           path: android/app/build/outputs/bundle/release/*.aab
+
+  prepare-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Add iOS platform
+        run: npx cap add ios
+
+      - name: Sync iOS assets and plugins
+        run: npx cap sync ios
+
+      - name: Build iOS App (unsigned archive check)
+        run: |
+          cd ios/App
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
